@@ -462,6 +462,33 @@ export default function DesignStudio() {
     }, 'image/png');
   };
 
+  // Enhanced presentation render: captures the true model, then applies a
+  // photoreal-style grade (contrast, saturation, warm sunlight, vignette, grain).
+  // If a server image API is configured later, this is the hook point for true AI img2img.
+  const exportRender = () => {
+    const src = document.querySelector('[data-model-export] canvas');
+    if (!src) { setValidationError('Open the 3D model before rendering.'); return; }
+    try {
+      const out = document.createElement('canvas');
+      out.width = src.width; out.height = src.height;
+      const ctx = out.getContext('2d');
+      ctx.filter = 'saturate(1.28) contrast(1.13) brightness(1.06)';
+      ctx.drawImage(src, 0, 0);
+      ctx.filter = 'none';
+      const warm = ctx.createLinearGradient(0, 0, out.width, out.height);
+      warm.addColorStop(0, 'rgba(255,170,60,0.13)'); warm.addColorStop(0.55, 'rgba(255,170,60,0)');
+      warm.addColorStop(1, 'rgba(30,58,95,0.12)');
+      ctx.fillStyle = warm; ctx.fillRect(0, 0, out.width, out.height);
+      const vig = ctx.createRadialGradient(out.width / 2, out.height / 2, out.height * 0.42, out.width / 2, out.height / 2, out.height * 0.95);
+      vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.26)');
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, out.width, out.height);
+      const img = ctx.getImageData(0, 0, out.width, out.height); const d = img.data;
+      for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 7; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+      ctx.putImageData(img, 0, 0);
+      out.toBlob((blob) => { if (blob) downloadBlob(blob, `${safeName(config.title)}-render.png`); else setValidationError('Render failed. Try again.'); }, 'image/png');
+    } catch (error) { setValidationError(`Render failed: ${error.message}`); }
+  };
+
   const exportGlb = async () => {
     const model = document.querySelector('[data-model-export]');
     const threeScene = model?.__r3f?.root?.getState()?.scene || sceneForExport?.scene || sceneForExport;
@@ -689,6 +716,7 @@ export default function DesignStudio() {
                     </> : <>
                       <button onClick={exportGlb} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"><Box className="h-3.5 w-3.5" /> GLB</button>
                       <button onClick={exportStill} className="shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">Still</button>
+                      <button onClick={exportRender} title="Enhanced presentation render of this exact model" className="shrink-0 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-800">Render</button>
                       <button onClick={() => setZoom((value) => Math.min(1.8, value + 0.1))} className="shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs">Zoom +</button>
                       <button onClick={() => setZoom((value) => Math.max(0.6, value - 0.1))} className="shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs">Zoom −</button>
                       <button onClick={() => setZoom(1)} className="shrink-0 rounded-xl border border-slate-200 p-2 text-slate-600" aria-label="Reset camera"><RotateCcw className="h-3.5 w-3.5" /></button>
@@ -709,7 +737,8 @@ export default function DesignStudio() {
                       <Canvas
                         key={`${config.lighting || 'day'}-${config.exteriorMaterial || 'concrete'}-${sectionCut}-${hideExterior}`}
                         camera={{ position: [Math.max(config.width, config.depth) * 1.8, Math.max(config.width, config.depth) * 1.2, Math.max(config.width, config.depth) * 1.8], fov: firstPerson ? 70 : 42 }}
-                        shadows
+                        shadows="soft"
+                        dpr={[1, 2]}
                         frameloop="always"
                         gl={{ antialias: true, preserveDrawingBuffer: true, localClippingEnabled: true }}
                         onPointerMissed={() => { if (!measureMode) setSelection(null); }}
@@ -717,6 +746,7 @@ export default function DesignStudio() {
                         <SceneReady onReady={setSceneForExport} targetY={viewMode === 'Interior' || viewMode === 'Top' ? selectedFloor * (config.unit === 'feet' ? 11 : 3.2) + 1.4 : config.floors * 1.4} />
                         {!firstPerson && <CameraRig view={viewMode} span={Math.max(config.width, config.depth) / zoom} targetY={viewMode === 'Interior' ? selectedFloor * (config.unit === 'feet' ? 11 : 3.2) + 1.5 : config.floors * 1.2} />}
                         <color attach="background" args={[config.lighting === 'night' ? '#0f172a' : '#bfd4ea']} />
+                        <fog attach="fog" args={[config.lighting === 'night' ? '#0f172a' : '#cfdde9', Math.max(config.width, config.depth) * 5, Math.max(config.width, config.depth) * 13]} />
                         {config.lighting !== 'night' && <Sky sunPosition={[80, 40, 20]} turbidity={4} rayleigh={0.6} />}
                         <Environment preset={config.lighting === 'night' ? 'night' : 'city'} environmentIntensity={config.lighting === 'night' ? 0.15 : 0.55} />
                         <ambientLight intensity={config.lighting === 'night' ? 0.12 : 0.35} />
@@ -746,7 +776,7 @@ export default function DesignStudio() {
                         {hideExterior ? ' · Exterior walls hidden' : ''}
                         {firstPerson ? ' · Click canvas, then WASD / mouse look' : ''}
                         {measureMode ? (measureDistance != null ? ` · Measure ${measureDistance.toFixed(2)} ${config.unit}` : ' · Click two points on the model') : ''}
-                        {' · '}Room names + lengths on the active floor · outside windows on every facade
+                        {' · '}Room names + lengths on the active floor · real door/window openings cut into the walls · furnished rooms
                       </div>
                     </div>
                   )}
@@ -808,78 +838,183 @@ const SURFACE_MATERIALS = {
   metal: { color: '#8ea0b5', roughness: 0.26, metalness: 0.88, envMapIntensity: 1.45 },
 };
 
+
+// ---------- Realistic, spec-driven 3D helpers ----------
+// Procedural surface textures (no external assets): generated once per material.
+const _textureCache = new Map();
+function surfaceTexture(key) {
+  if (typeof document === 'undefined') return null;
+  if (_textureCache.has(key)) return _textureCache.get(key);
+  try {
+    const S = 512;
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const base = (SURFACE_MATERIALS[key] || SURFACE_MATERIALS.concrete).color;
+    g.fillStyle = base; g.fillRect(0, 0, S, S);
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const shade = (alpha) => Math.random() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
+    for (let i = 0; i < 9000; i += 1) { g.fillStyle = shade(0.06); g.fillRect(Math.random() * S, Math.random() * S, 2, 2); }
+    if (key === 'brick') {
+      const bh = 42, bw = 104;
+      for (let row = 0; row * bh < S; row += 1) {
+        const off = row % 2 ? bw / 2 : 0;
+        for (let x = -bw; x < S; x += bw) {
+          g.fillStyle = `rgba(${Math.round(rnd(-28, 28))},${Math.round(rnd(-14, 14))},${Math.round(rnd(-10, 10))},0.28)`;
+          g.fillRect(x + off + 3, row * bh + 3, bw - 6, bh - 6);
+        }
+      }
+      g.strokeStyle = 'rgba(215,205,190,0.9)'; g.lineWidth = 5;
+      for (let row = 0; row * bh <= S; row += 1) { g.beginPath(); g.moveTo(0, row * bh); g.lineTo(S, row * bh); g.stroke(); }
+    } else if (key === 'stone') {
+      for (let y = 0; y < S; y += 86) for (let x = 0; x < S; x += 128) { g.fillStyle = shade(0.1); g.fillRect(x + 4, y + 4, 120, 78); }
+      g.strokeStyle = 'rgba(70,65,58,0.55)'; g.lineWidth = 5;
+      for (let y = 0; y <= S; y += 86) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
+      for (let x = 0; x <= S; x += 128) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, S); g.stroke(); }
+    } else if (key === 'wood') {
+      for (let x = 0; x < S; x += 64) { g.fillStyle = shade(0.09); g.fillRect(x, 0, 64, S); }
+      g.strokeStyle = 'rgba(80,45,5,0.4)'; g.lineWidth = 2;
+      for (let x = 0; x < S; x += 16) { g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + 10, S * 0.3, x - 10, S * 0.7, x, S); g.stroke(); }
+      g.strokeStyle = 'rgba(60,32,4,0.65)'; g.lineWidth = 4;
+      for (let x = 0; x <= S; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, S); g.stroke(); }
+    } else if (key === 'metal') {
+      for (let x = 0; x < S; x += 4) { g.fillStyle = shade(0.07); g.fillRect(x, 0, 2, S); }
+      g.strokeStyle = 'rgba(30,41,59,0.6)'; g.lineWidth = 6; g.strokeRect(3, 3, S - 6, S - 6);
+    } else if (key === 'stone-glass') {
+      g.fillStyle = 'rgba(147,197,253,0.2)'; g.fillRect(14, 14, S - 28, S - 28);
+      g.strokeStyle = 'rgba(100,116,139,0.8)'; g.lineWidth = 9; g.strokeRect(7, 7, S - 14, S - 14);
+    } else {
+      // concrete / plaster: formwork panel lines + tie holes
+      g.strokeStyle = 'rgba(90,85,78,0.28)'; g.lineWidth = 3;
+      for (let y = 0; y <= S; y += 128) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
+      g.fillStyle = 'rgba(90,85,78,0.3)';
+      for (let y = 64; y < S; y += 128) for (let x = 64; x < S; x += 128) { g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 1.2); tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    _textureCache.set(key, tex); return tex;
+  } catch { return null; }
+}
+function texMap(key) { const t = surfaceTexture(key); return t ? { map: t, bumpMap: t, bumpScale: 0.6 } : {}; }
+
+// Window size follows the user's windowStyle spec.
+function windowSpec(style) {
+  if (style === 'Large glass') return { w: 1.4, h: 1.22, sill: 0.2 };
+  if (style === 'Minimal') return { w: 0.62, h: 0.72, sill: 0.4 };
+  if (style === 'Sliding') return { w: 1.25, h: 1.0, sill: 0.3 };
+  return { w: 1, h: 1, sill: 0.3 };
+}
+const DOOR_H_RATIO = 0.66;
+const WIN_H_RATIO = 0.44;
+
+// Openings (from buildDrawing, i.e. the user's actual rooms) that lie on a wall.
+function openingsOnWall(wall, openings, config, isExternal) {
+  const horizontal = Math.abs(wall.y2 - wall.y1) < 0.01;
+  const vertical = Math.abs(wall.x2 - wall.x1) < 0.01;
+  if (!horizontal && !vertical) return [];
+  const length = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
+  const found = [];
+  const push = (type, centre, width, entrance = false) => {
+    const start = Math.max(0, centre - width / 2); const end = Math.min(length, centre + width / 2);
+    if (end - start < 0.25) return;
+    if (found.some((o) => Math.min(end, o.end) - Math.max(start, o.start) > 0.2)) return; // no overlaps
+    found.push({ type, centre, width: end - start, start, end, entrance });
+  };
+  // Main entrance: a real hole in the front external wall, centred.
+  if (isExternal && horizontal && Math.abs(wall.y1 - config.depth) < 0.01) {
+    push('door', length / 2 + (wall.x1 < wall.x2 ? 0 : 0), Math.min(2.4, config.width * 0.18) * (config.unit === 'feet' ? 3.281 : 1) * 0 + Math.min(config.unit === 'feet' ? 7.9 : 2.4, config.width * 0.18), true);
+  }
+  for (const o of openings || []) {
+    if (horizontal && o.orientation === 'h' && Math.abs(o.y - wall.y1) < 0.18) {
+      const centre = wall.x2 >= wall.x1 ? o.x - wall.x1 : wall.x1 - o.x;
+      if (o.type === 'window' && isExternal) push('window', centre, o.width * windowSpec(config.windowStyle).w);
+      if (o.type === 'door' && !isExternal) push('door', centre, o.width);
+    }
+    if (vertical && o.orientation === 'v' && Math.abs(o.x - wall.x1) < 0.18) {
+      const centre = wall.y2 >= wall.y1 ? o.y - wall.y1 : wall.y1 - o.y;
+      if (o.type === 'window' && isExternal) push('window', centre, o.width * windowSpec(config.windowStyle).w);
+    }
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+// Split a wall into solid boxes around its openings: pillars + window sill/header, door header.
+function wallSegments(length, holes, floorHeight, style) {
+  const fullH = floorHeight * 0.98; const segs = []; let cursor = 0;
+  const ws = windowSpec(style);
+  for (const hole of holes) {
+    if (hole.start > cursor + 0.02) segs.push({ along: (cursor + hole.start) / 2, len: hole.start - cursor, y0: 0, h: fullH });
+    if (hole.type === 'window') {
+      const sillH = floorHeight * ws.sill; const winH = floorHeight * WIN_H_RATIO * ws.h;
+      if (sillH > 0.02) segs.push({ along: hole.centre, len: hole.width, y0: 0, h: sillH });
+      const top = sillH + winH;
+      if (fullH - top > 0.02) segs.push({ along: hole.centre, len: hole.width, y0: top, h: fullH - top });
+    } else {
+      const doorH = floorHeight * DOOR_H_RATIO;
+      if (fullH - doorH > 0.02) segs.push({ along: hole.centre, len: hole.width, y0: doorH, h: fullH - doorH });
+    }
+    cursor = Math.max(cursor, hole.end);
+  }
+  if (cursor < length - 0.02) segs.push({ along: (cursor + length) / 2, len: length - cursor, y0: 0, h: fullH });
+  return segs;
+}
+
+function roomFloorColor(name) {
+  const n = String(name || '').toLowerCase();
+  if (/bath|wash|toilet/.test(n)) return '#c7d8dc';
+  if (/kitchen/.test(n)) return '#d9cfc0';
+  if (/bed/.test(n)) return '#e3d5c3';
+  if (/living|lounge|dining|hall|lobby/.test(n)) return '#e8dfd2';
+  if (/shop|office|class|ward/.test(n)) return '#dde3e8';
+  return '#efeae3';
+}
+
+// Simple, room-appropriate furniture/fixtures, sized to the actual room.
+function RoomFurniture({ room, floorBase, unit, night, buildingW, buildingD }) {
+  const f = unit === 'feet' ? 3.281 : 1;
+  const w = room.width; const d = room.depth;
+  if (w < 2.1 * f || d < 2.1 * f) return null;
+  const n = String(room.name || '').toLowerCase();
+  if (/stair|lift|elev|corridor|circulation|parking|balcony|emergency|entry/.test(n)) return null;
+  const cx = room.x + w / 2 - 0; // local coords handled by parent group offset below
+  void cx;
+  const y = floorBase + 0.2;
+  const wood = '#8a6642'; const fabric = '#7d8ca3'; const white = '#f8fafc'; const dark = '#334155';
+  const B = ({ p, a, c, cyl }) => cyl
+    ? <mesh position={p} castShadow><cylinderGeometry args={a} /><meshStandardMaterial color={c} roughness={0.7} /></mesh>
+    : <mesh position={p} castShadow><boxGeometry args={a} /><meshStandardMaterial color={c} roughness={0.75} /></mesh>;
+  const items = [];
+  if (/bed/.test(n)) {
+    const bw = Math.min(1.5 * f, w * 0.44); const bl = Math.min(2.05 * f, d * 0.58);
+    const bx = -w / 2 + bw / 2 + 0.15 * f; const bz = -d / 2 + bl / 2 + 0.1 * f;
+    items.push(<B key="bed" p={[bx, y + 0.22 * f, bz]} a={[bw, 0.28 * f, bl]} c={wood} />, <B key="mat" p={[bx, y + 0.42 * f, bz]} a={[bw * 0.94, 0.16 * f, bl * 0.96]} c={white} />, <B key="pil" p={[bx, y + 0.52 * f, bz - bl * 0.36]} a={[bw * 0.7, 0.1 * f, 0.4 * f]} c="#e2e8f0" />, <B key="hb" p={[bx, y + 0.55 * f, bz - bl / 2]} a={[bw, 1.0 * f, 0.08 * f]} c={wood} />, <B key="ward" p={[w / 2 - 0.3 * f, y + 0.95 * f, -d / 2 + 0.32 * f]} a={[0.55 * f, 1.9 * f, Math.min(1.6 * f, d * 0.4)]} c="#a08059" />);
+  } else if (/bath|wash|toilet/.test(n)) {
+    items.push(<B key="tub" p={[-w / 2 + 0.85 * f, y + 0.28 * f, -d / 2 + 0.4 * f]} a={[1.7 * f, 0.55 * f, 0.75 * f]} c={white} />, <B key="wc" p={[w / 2 - 0.45 * f, y + 0.22 * f, -d / 2 + 0.35 * f]} a={[0.42 * f, 0.42 * f, 0.6 * f]} c={white} />, <B key="basin" p={[w / 2 - 0.45 * f, y + 0.42 * f, d / 2 - 0.35 * f]} a={[0.55 * f, 0.85 * f, 0.45 * f]} c="#e8eef0" />);
+  } else if (/kitchen/.test(n)) {
+    items.push(<B key="counter" p={[0, y + 0.45 * f, -d / 2 + 0.32 * f]} a={[w * 0.92, 0.9 * f, 0.6 * f]} c="#9aa5ad" />, <B key="top" p={[0, y + 0.93 * f, -d / 2 + 0.32 * f]} a={[w * 0.92, 0.06 * f, 0.62 * f]} c={dark} />, <B key="fridge" p={[w / 2 - 0.4 * f, y + 0.9 * f, -d / 2 + 0.4 * f]} a={[0.75 * f, 1.8 * f, 0.7 * f]} c="#cbd5e1" />, <B key="cab" p={[0, y + 1.85 * f, -d / 2 + 0.2 * f]} a={[w * 0.7, 0.7 * f, 0.35 * f]} c={wood} />);
+  } else if (/living|lounge|family/.test(n)) {
+    items.push(<B key="sofa" p={[0, y + 0.3 * f, d / 2 - 0.55 * f]} a={[Math.min(2.2 * f, w * 0.6), 0.55 * f, 0.95 * f]} c={fabric} />, <B key="sofaback" p={[0, y + 0.65 * f, d / 2 - 0.2 * f]} a={[Math.min(2.2 * f, w * 0.6), 0.7 * f, 0.22 * f]} c={fabric} />, <B key="table" p={[0, y + 0.2 * f, d / 2 - 1.45 * f]} a={[1.1 * f, 0.38 * f, 0.55 * f]} c={wood} />, <B key="tv" p={[0, y + 1.05 * f, -d / 2 + 0.09 * f]} a={[Math.min(1.6 * f, w * 0.5), 0.9 * f, 0.06 * f]} c="#111827" />);
+  } else if (/dining/.test(n)) {
+    items.push(<B key="dtable" p={[0, y + 0.36 * f, 0]} a={[1.7 * f, 0.08 * f, 1.0 * f]} c={wood} />);
+    [[-0.6, -0.75], [0.6, -0.75], [-0.6, 0.75], [0.6, 0.75]].forEach(([px, pz], i) => items.push(<B key={`ch${i}`} p={[px * f, y + 0.24 * f, pz * f]} a={[0.42 * f, 0.48 * f, 0.42 * f]} c="#a08059" />));
+  } else if (/office|study|class|shop|ward/.test(n)) {
+    const deskC = /ward/.test(n) ? white : wood;
+    items.push(<B key="desk" p={[-w / 4, y + 0.37 * f, -d / 2 + 0.45 * f]} a={[Math.min(1.6 * f, w * 0.42), 0.07 * f, 0.7 * f]} c={deskC} />, <B key="chair" p={[-w / 4, y + 0.24 * f, -d / 2 + 1.05 * f]} a={[0.45 * f, 0.48 * f, 0.45 * f]} c={dark} />, <B key="shelf" p={[w / 2 - 0.22 * f, y + 0.9 * f, 0]} a={[0.38 * f, 1.8 * f, Math.min(1.8 * f, d * 0.45)]} c="#a08059" />);
+    if (/ward|bed/.test(n)) items.push(<B key="wbed" p={[w / 4, y + 0.3 * f, d / 4]} a={[0.95 * f, 0.5 * f, 2.0 * f]} c={white} />);
+    if (/office|study/.test(n)) items.push(<B key="mon" p={[-w / 4, y + 0.68 * f, -d / 2 + 0.38 * f]} a={[0.55 * f, 0.36 * f, 0.04 * f]} c="#111827" />);
+  } else if (/lobby|hall/.test(n)) {
+    items.push(<B key="bench" p={[0, y + 0.24 * f, 0]} a={[1.8 * f, 0.45 * f, 0.5 * f]} c={fabric} />);
+  }
+  if (!items.length) return null;
+  void night;
+  return <group position={[room.x + w / 2 - buildingW / 2, 0, room.y + d / 2 - buildingD / 2]}>{items}</group>;
+}
+
 function formatLength(value, unit) {
   const number = Number(value) || 0;
   const digits = unit === 'feet' ? 1 : 2;
   return `${number.toFixed(digits)} ${unit === 'feet' ? 'ft' : 'm'}`;
-}
-
-/** Outside facade windows on every floor — not only rooms tagged with window:true. */
-function FacadeWindows({ width, depth, floors, floorHeight, hideExterior, night, matProps }) {
-  if (hideExterior) return null;
-  const faces = [
-    { axis: 'z', sign: 1, span: width, wallPos: depth / 2 + 0.06 },
-    { axis: 'z', sign: -1, span: width, wallPos: -depth / 2 - 0.06 },
-    { axis: 'x', sign: -1, span: depth, wallPos: -width / 2 - 0.06 },
-    { axis: 'x', sign: 1, span: depth, wallPos: width / 2 + 0.06 },
-  ];
-  const winW = Math.min(1.45, Math.max(0.9, width * 0.08));
-  const winH = floorHeight * 0.42;
-  const gap = winW * 0.55;
-  const items = [];
-  for (let floorIndex = 0; floorIndex < floors; floorIndex += 1) {
-    const sillY = floorIndex * floorHeight + floorHeight * 0.42;
-    for (const face of faces) {
-      const count = Math.max(2, Math.floor((face.span - 1.4) / (winW + gap)));
-      const total = count * winW + (count - 1) * gap;
-      const start = -total / 2 + winW / 2;
-      for (let i = 0; i < count; i += 1) {
-        // Leave a door bay on the front ground floor center
-        if (face.axis === 'z' && face.sign === 1 && floorIndex === 0 && Math.abs(start + i * (winW + gap)) < winW * 0.8) continue;
-        const along = start + i * (winW + gap);
-        const position = face.axis === 'z'
-          ? [along, sillY, face.wallPos]
-          : [face.wallPos, sillY, along];
-        const rotation = face.axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0];
-        items.push({ key: `${floorIndex}-${face.axis}-${face.sign}-${i}`, position, rotation });
-      }
-    }
-  }
-  return (
-    <group>
-      {items.map((item) => (
-        <group key={item.key} position={item.position} rotation={item.rotation}>
-          <mesh castShadow>
-            <boxGeometry args={[winW + 0.12, winH + 0.12, 0.08]} />
-            <meshStandardMaterial {...matProps({ color: '#3f3f46', metalness: 0.55, roughness: 0.35, envMapIntensity: 0.8 })} />
-          </mesh>
-          <mesh position={[0, 0, 0.04]} castShadow>
-            <boxGeometry args={[winW, winH, 0.05]} />
-            <meshPhysicalMaterial {...matProps({
-              color: night ? '#93c5fd' : '#b9dcff',
-              roughness: 0.05,
-              metalness: 0.15,
-              transmission: night ? 0.35 : 0.82,
-              thickness: 0.25,
-              transparent: true,
-              opacity: night ? 0.85 : 0.55,
-              envMapIntensity: 1.6,
-              emissive: night ? '#fbbf24' : '#000000',
-              emissiveIntensity: night ? 0.25 : 0,
-            })} />
-          </mesh>
-          <mesh position={[0, 0, 0.045]}>
-            <boxGeometry args={[0.04, winH, 0.02]} />
-            <meshStandardMaterial {...matProps({ color: '#52525b', metalness: 0.5, roughness: 0.4 })} />
-          </mesh>
-          <mesh position={[0, -winH / 2 - 0.06, 0.02]}>
-            <boxGeometry args={[winW + 0.18, 0.06, 0.12]} />
-            <meshStandardMaterial {...matProps({ color: '#a8a29e', roughness: 0.7 })} />
-          </mesh>
-        </group>
-      ))}
-    </group>
-  );
 }
 
 function RoomLabels({ rooms, width, depth, floorIndex, floorHeight, unit, visible }) {
@@ -964,6 +1099,12 @@ function MainEntrance({ width, depth, floorHeight, matProps }) {
         <boxGeometry args={[doorW * 0.45, doorH * 0.92, 0.06]} />
         <meshPhysicalMaterial {...matProps({ color: '#93c5fd', roughness: 0.08, transmission: 0.7, transparent: true, opacity: 0.55, thickness: 0.2 })} />
       </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * (doorW / 2 + 0.55), -doorH / 2 + (doorH * 0.92) / 2, 1.05]} castShadow>
+          <cylinderGeometry args={[0.09, 0.11, doorH * 0.92, 12]} />
+          <meshStandardMaterial color="#e7e2d9" roughness={0.6} />
+        </mesh>
+      ))}
       <mesh position={[0, doorH / 2 + 0.28, 0.55]} castShadow>
         <boxGeometry args={[doorW + 1.4, 0.12, 1.2]} />
         <meshStandardMaterial {...matProps({ color: '#57534e', metalness: 0.35, roughness: 0.4 })} />
@@ -1056,38 +1197,74 @@ function BuildingGeometry({
                   onClick={choose({ kind: 'room', name: room.name, floor: floorIndex, width: room.width, depth: room.depth })}
                 >
                   <boxGeometry args={[Math.max(room.width * 0.92, 0.4), 0.05, Math.max(room.depth * 0.92, 0.4)]} />
-                  <meshStandardMaterial {...matProps({ color: active ? '#fdba74' : '#efeae3', roughness: 0.88 })} />
+                  <meshStandardMaterial {...matProps({ color: active ? '#fdba74' : roomFloorColor(room.name), roughness: 0.88 })} />
                 </mesh>
               );
             })}
             {level.walls
               .filter((wall) => !(hideExterior && wall.kind === 'external'))
               .filter((wall) => viewMode !== 'Interior' || wall.kind === 'internal' || wall.y1 > 0.2)
-              .map((wall, index) => {
+              .flatMap((wall, index) => {
                 const length = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
                 const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
                 const wallId = `${floorIndex}-${index}`;
                 const active = selection?.kind === 'wall' && selection.id === wallId;
                 const isExternal = wall.kind === 'external';
-                return (
-                  <mesh
-                    key={wallId}
-                    position={[(wall.x1 + wall.x2) / 2 - width / 2, floorIndex * floorHeight + floorHeight / 2, (wall.y1 + wall.y2) / 2 - depth / 2]}
-                    rotation={[0, -angle, 0]}
-                    castShadow
-                    receiveShadow
-                    onClick={choose({ kind: 'wall', id: wallId, floor: floorIndex, length: Number(length.toFixed(2)), thickness: wall.thickness, role: wall.kind })}
-                  >
-                    <boxGeometry args={[length, floorHeight * 0.98, isExternal ? wall.thickness * 1.15 : wall.thickness]} />
-                    <meshStandardMaterial {...matProps({
-                      color: active ? '#fb923c' : isExternal ? exterior.color : '#f8fafc',
-                      roughness: isExternal ? exterior.roughness : 0.9,
-                      metalness: isExternal ? exterior.metalness : 0,
-                      envMapIntensity: isExternal ? exterior.envMapIntensity : 0.25,
-                    })} />
-                  </mesh>
-                );
+                const thick = isExternal ? wall.thickness * 1.15 : wall.thickness;
+                const holes = openingsOnWall(wall, level.openings, config, isExternal);
+                const segs = wallSegments(length, holes, floorHeight, config.windowStyle);
+                const segMeshes = segs.map((seg, si) => {
+                  const wx = wall.x1 + (wall.x2 - wall.x1) * (seg.along / length) - width / 2;
+                  const wz = wall.y1 + (wall.y2 - wall.y1) * (seg.along / length) - depth / 2;
+                  return (
+                    <mesh
+                      key={`${wallId}-s${si}`}
+                      position={[wx, floorIndex * floorHeight + seg.y0 + seg.h / 2, wz]}
+                      rotation={[0, -angle, 0]}
+                      castShadow
+                      receiveShadow
+                      onClick={choose({ kind: 'wall', id: wallId, floor: floorIndex, length: Number(length.toFixed(2)), thickness: wall.thickness, role: wall.kind })}
+                    >
+                      <boxGeometry args={[Math.max(seg.len, 0.02), Math.max(seg.h, 0.02), thick]} />
+                      <meshStandardMaterial {...matProps({
+                        color: active ? '#fb923c' : isExternal ? exterior.color : '#f8fafc',
+                        roughness: isExternal ? exterior.roughness : 0.9,
+                        metalness: isExternal ? exterior.metalness : 0,
+                        envMapIntensity: isExternal ? exterior.envMapIntensity : 0.25,
+                        ...(isExternal && !active ? texMap(config.exteriorMaterial || 'concrete') : {}),
+                      })} />
+                    </mesh>
+                  );
+                });
+                const ws = windowSpec(config.windowStyle);
+                const fitMeshes = holes.map((hole, hi) => {
+                  const wx = wall.x1 + (wall.x2 - wall.x1) * (hole.centre / length) - width / 2;
+                  const wz = wall.y1 + (wall.y2 - wall.y1) * (hole.centre / length) - depth / 2;
+                  if (hole.type === 'window') {
+                    const sillH = floorHeight * ws.sill; const winH = floorHeight * WIN_H_RATIO * ws.h;
+                    return (
+                      <group key={`${wallId}-w${hi}`} position={[wx, floorIndex * floorHeight + sillH + winH / 2, wz]} rotation={[0, -angle, 0]}>
+                        <mesh castShadow><boxGeometry args={[hole.width + 0.1, winH + 0.1, thick * 0.5]} /><meshStandardMaterial {...matProps({ color: '#3f3f46', metalness: 0.55, roughness: 0.35 })} /></mesh>
+                        <mesh position={[0, 0, 0]}><boxGeometry args={[hole.width, winH, thick * 0.3]} /><meshPhysicalMaterial {...matProps({ color: config.lighting === 'night' ? '#93c5fd' : '#b9dcff', roughness: 0.05, metalness: 0.15, transmission: config.lighting === 'night' ? 0.35 : 0.82, thickness: 0.25, transparent: true, opacity: config.lighting === 'night' ? 0.85 : 0.55, envMapIntensity: 1.6, emissive: config.lighting === 'night' ? '#fbbf24' : '#000000', emissiveIntensity: config.lighting === 'night' ? 0.25 : 0 })} /></mesh>
+                        <mesh><boxGeometry args={[config.windowStyle === 'Sliding' ? hole.width : 0.045, config.windowStyle === 'Sliding' ? 0.045 : winH, thick * 0.55]} /><meshStandardMaterial color="#52525b" metalness={0.5} roughness={0.4} /></mesh>
+                        <mesh position={[hole.width * 0.16, 0, -thick * 0.42]}><boxGeometry args={[hole.width * 0.58, winH * 0.96, 0.02]} /><meshStandardMaterial color="#f3ede2" roughness={0.95} transparent opacity={0.82} /></mesh>
+                      </group>
+                    );
+                  }
+                  if (hole.entrance) return null;
+                  const doorH = floorHeight * DOOR_H_RATIO;
+                  return (
+                    <group key={`${wallId}-d${hi}`} position={[wx, floorIndex * floorHeight + doorH / 2, wz]} rotation={[0, -angle, 0]}>
+                      <mesh castShadow><boxGeometry args={[hole.width * 0.96, doorH, thick * 0.45]} /><meshStandardMaterial {...matProps({ color: '#7c4a21', roughness: 0.6 })} /></mesh>
+                      <mesh position={[hole.width * 0.32, 0, thick * 0.3]}><sphereGeometry args={[0.045 * (unit === 'feet' ? 3.281 : 1), 10, 10]} /><meshStandardMaterial color="#d6d3d1" metalness={0.8} roughness={0.3} /></mesh>
+                    </group>
+                  );
+                });
+                return [...segMeshes, ...fitMeshes];
               })}
+            {level.rooms.map((room) => (
+              <RoomFurniture key={`furn-${floorIndex}-${room.id || room.name}`} room={room} floorBase={floorIndex * floorHeight} unit={unit} night={config.lighting === 'night'} buildingW={width} buildingD={depth} />
+            ))}
             <RoomLabels
               rooms={level.rooms}
               width={width}
@@ -1101,20 +1278,14 @@ function BuildingGeometry({
         );
       })}
 
-      <FacadeWindows
-        width={width}
-        depth={depth}
-        floors={config.floors}
-        floorHeight={floorHeight}
-        hideExterior={hideExterior}
-        night={config.lighting === 'night'}
-        matProps={matProps}
-      />
       <MainEntrance width={width} depth={depth} floorHeight={floorHeight} matProps={matProps} />
       {showLabels && (
         <BuildingDimensions width={width} depth={depth} floors={config.floors} floorHeight={floorHeight} unit={unit} />
       )}
 
+{(config.projectType === 'House' || config.projectType === 'Apartment') ? (
+        <PitchedRoof width={width} depth={depth} baseY={config.floors * floorHeight} floorHeight={floorHeight} style={config.style} matProps={matProps} />
+      ) : (<>
       {/* Roof + parapet */}
       <mesh position={[0, config.floors * floorHeight + 0.12, 0]} castShadow receiveShadow>
         <boxGeometry args={[width + 0.35, 0.22, depth + 0.35]} />
@@ -1138,6 +1309,7 @@ function BuildingGeometry({
         </mesh>
       ))}
 
+      </>)}
       {config.balconies && Array.from({ length: Math.max(config.floors - 1, 0) }, (_, index) => (
         <group key={`balcony-${index}`} position={[0, (index + 1) * floorHeight + 0.16, depth / 2 + 1.15]}>
           <mesh castShadow receiveShadow><boxGeometry args={[width * 0.48, 0.12, 2.3]} /><meshStandardMaterial {...matProps({ color: '#d6d3d1', roughness: 0.7, metalness: 0.08 })} /></mesh>
@@ -1158,7 +1330,9 @@ function BuildingGeometry({
           <pointLight position={[width / 2 + 2, 3.2, depth / 2 + 2]} intensity={6} distance={18} color="#fde68a" />
         </>
       )}
-      <InteriorStairs x={stairX} y={floor * floorHeight} z={config.stairsPosition === 'rear' ? -depth * 0.25 : 0} />
+      {Array.from({ length: Math.max(config.floors - 1, 0) }, (_, i) => (
+        <InteriorStairs key={`stairs-${i}`} x={stairX} y={i * floorHeight} z={config.stairsPosition === 'rear' ? -depth * 0.25 : 0} floorHeight={floorHeight} unitScale={config.unit === 'feet' ? 3.281 : 1} />
+      ))}
       {measurePoints.map((point, index) => (
         <mesh key={`measure-${index}`} position={point}><sphereGeometry args={[0.18, 12, 12]} /><meshStandardMaterial color="#FF7518" emissive="#9a3412" /></mesh>
       ))}
@@ -1181,6 +1355,33 @@ function BuildingGeometry({
           </Html>
         </Billboard>
       )}
+    </group>
+  );
+}
+
+function PitchedRoof({ width, depth, baseY, floorHeight, style, matProps }) {
+  const ridgeH = Math.min(depth * 0.34, floorHeight * 1.15);
+  const slopeLen = Math.hypot(depth / 2, ridgeH) + 0.35;
+  const angle = Math.atan2(ridgeH, depth / 2);
+  const roofColor = style === 'Traditional' ? '#8a4a38' : style === 'Minimalist' ? '#3f4750' : '#6b4a3f';
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-depth / 2 - 0.28, 0); gableShape.lineTo(depth / 2 + 0.28, 0); gableShape.lineTo(0, ridgeH); gableShape.closePath();
+  return (
+    <group>
+      {[-1, 1].map((side) => (
+        <mesh key={`gable-${side}`} position={[side * (width / 2), baseY + 0.18, 0]} rotation={[0, side > 0 ? Math.PI / 2 : -Math.PI / 2, 0]}>
+          <shapeGeometry args={[gableShape]} />
+          <meshStandardMaterial {...matProps({ color: '#e9e4da', roughness: 0.85, side: THREE.DoubleSide })} />
+        </mesh>
+      ))}
+      {[-1, 1].map((side) => (
+        <mesh key={`slope-${side}`} position={[0, baseY + 0.18 + ridgeH / 2, side * depth / 4]} rotation={[side > 0 ? angle : -angle, 0, 0]} castShadow receiveShadow>
+          <boxGeometry args={[width + 0.7, 0.14, slopeLen]} />
+          <meshStandardMaterial {...matProps({ color: roofColor, roughness: 0.82, metalness: 0.05 })} />
+        </mesh>
+      ))}
+      <mesh position={[0, baseY + 0.18 + ridgeH + 0.04, 0]} castShadow><boxGeometry args={[width + 0.75, 0.1, 0.32]} /><meshStandardMaterial color="#4a3a32" roughness={0.8} /></mesh>
+      <mesh position={[width * 0.26, baseY + ridgeH + 0.55, -depth * 0.14]} castShadow><boxGeometry args={[0.55, 1.15, 0.55]} /><meshStandardMaterial color="#a8a29e" roughness={0.85} /></mesh>
     </group>
   );
 }
@@ -1212,6 +1413,18 @@ function SiteContext({ width, depth, floors, floorHeight, night, garden, parking
           <pointLight position={[0, 2.9, 0]} intensity={5} distance={12} color="#fde68a" />
         </group>;
       })}
+      <Car position={[-width / 2 - 3.5, 0.12, 1.8]} rotation={[0, Math.PI / 2, 0]} />
+      <Car position={[width * 0.22, 0.02, depth / 2 + Math.max(width, depth) * 0.3 + 0.4]} rotation={[0, Math.PI / 2, 0]} color="#475569" />
+      <Person position={[1.6, 0, depth / 2 + 1.6]} shirt="#2563eb" />
+      <Person position={[2.25, 0, depth / 2 + 1.9]} shirt="#dc2626" />
+      {[-width * 0.3, width * 0.3].map((px, i) => (
+        <group key={`planter-${i}`} position={[px, 0, depth / 2 + 1.1]}>
+          <mesh position={[0, 0.22, 0]} castShadow><boxGeometry args={[1.15, 0.44, 0.5]} /><meshStandardMaterial color="#9a3412" roughness={0.85} /></mesh>
+          <mesh position={[0, 0.62, 0]} castShadow><sphereGeometry args={[0.42, 10, 8]} /><meshStandardMaterial color="#3f7a3a" roughness={0.95} /></mesh>
+        </group>
+      ))}
+      <NeighbourHouse position={[-width / 2 - Math.max(width, depth) * 0.62 - 5, 0, -depth * 0.3]} color="#ddd6c9" />
+      <NeighbourHouse position={[width / 2 + Math.max(width, depth) * 0.62 + 5, 0, depth * 0.22]} color="#cfd8dc" />
       <mesh position={[0, -0.55, 0]}><boxGeometry args={[width + 1.2, 0.9, depth + 1.2]} /><meshStandardMaterial color="#78716c" roughness={0.95} /></mesh>
       <mesh visible={false} position={[0, floors * floorHeight * 0.5, 0]} />
     </group>
@@ -1268,8 +1481,52 @@ function SceneReady({ onReady, targetY }) {
   return null;
 }
 
-function InteriorStairs({ x, y, z }) {
-  return <group position={[x, y, z]}>{Array.from({ length: 8 }, (_, index) => <mesh key={index} position={[0, index * 0.18, -0.75 + index * 0.2]}><boxGeometry args={[1.1, 0.12, 0.32]} /><meshStandardMaterial color="#64748b" /></mesh>)}</group>;
+function InteriorStairs({ x, y, z, floorHeight = 3.2, unitScale = 1 }) {
+  const steps = 14; const stepH = (floorHeight * 0.98) / steps; const tread = 0.27 * unitScale; const w = 1.05 * unitScale;
+  return (
+    <group position={[x, y, z]}>
+      {Array.from({ length: steps }, (_, index) => (
+        <mesh key={index} position={[0, index * stepH + stepH / 2, -((steps - 1) * tread) / 2 + index * tread]} castShadow>
+          <boxGeometry args={[w, stepH, tread + 0.03]} /><meshStandardMaterial color="#8d99a6" roughness={0.6} />
+        </mesh>
+      ))}
+      <mesh position={[w / 2 + 0.07, floorHeight * 0.52, 0]} rotation={[Math.atan2(floorHeight * 0.98, steps * tread), 0, 0]}>
+        <boxGeometry args={[0.05, 0.07, Math.hypot(floorHeight, steps * tread)]} /><meshStandardMaterial color="#57534e" metalness={0.6} roughness={0.35} />
+      </mesh>
+    </group>
+  );
+}
+
+function Car({ position, rotation = [0, 0, 0], color = '#2563eb' }) {
+  return (
+    <group position={position} rotation={rotation}>
+      <mesh position={[0, 0.32, 0]} castShadow><boxGeometry args={[1.75, 0.5, 4.1]} /><meshStandardMaterial color={color} metalness={0.6} roughness={0.3} /></mesh>
+      <mesh position={[0, 0.72, -0.25]} castShadow><boxGeometry args={[1.55, 0.45, 2.1]} /><meshPhysicalMaterial color="#b9dcff" roughness={0.08} metalness={0.2} transmission={0.4} transparent opacity={0.8} /></mesh>
+      {[[-0.82, 1.3], [0.82, 1.3], [-0.82, -1.3], [0.82, -1.3]].map(([x, z], i) => (
+        <mesh key={i} position={[x, 0.26, z]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.26, 0.26, 0.16, 14]} /><meshStandardMaterial color="#171717" roughness={0.9} /></mesh>
+      ))}
+    </group>
+  );
+}
+function Person({ position, shirt = '#dc2626' }) {
+  return (
+    <group position={position}>
+      <mesh position={[0, 0.5, 0]} castShadow><capsuleGeometry args={[0.17, 0.62, 4, 10]} /><meshStandardMaterial color={shirt} roughness={0.85} /></mesh>
+      <mesh position={[0, 1.22, 0]} castShadow><sphereGeometry args={[0.15, 12, 10]} /><meshStandardMaterial color="#d9a077" roughness={0.7} /></mesh>
+    </group>
+  );
+}
+function NeighbourHouse({ position, color = '#ddd6c9' }) {
+  return (
+    <group position={position}>
+      <mesh position={[0, 2.4, 0]} castShadow><boxGeometry args={[8, 4.8, 7]} /><meshStandardMaterial color={color} roughness={0.9} /></mesh>
+      <mesh position={[0, 5.6, 0]} rotation={[0, 0, 0]} castShadow><boxGeometry args={[8.8, 0.18, 5.2]} /><meshStandardMaterial color="#6b4a3f" roughness={0.85} /></mesh>
+      <mesh position={[0, 5.55, -2.4]} rotation={[0.62, 0, 0]} castShadow><boxGeometry args={[8.8, 0.18, 5.2]} /><meshStandardMaterial color="#6b4a3f" roughness={0.85} /></mesh>
+      {[[-2.2, 2.6], [2.2, 2.6], [0, 3.6]].map(([wx, wy], i) => (
+        <mesh key={i} position={[wx, wy, 3.53]}><boxGeometry args={[1.3, 1.4, 0.06]} /><meshPhysicalMaterial color="#b9dcff" roughness={0.1} transparent opacity={0.7} /></mesh>
+      ))}
+    </group>
+  );
 }
 
 function ParkingArea({ width, depth }) {
